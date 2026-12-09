@@ -103,6 +103,10 @@ const { startAutomaticCloseScheduler } = require('./services/auto-close');
 // Auth routes (públicas): /login /logout /setup
 app.use(authRoutes);
 
+// Bot de WhatsApp: se autentica con token (WHATSAPP_BOT_TOKEN), no con sesión.
+// Relacionado con: routes/whatsapp.js
+app.use('/api/whatsapp', require('./routes/whatsapp'));
+
 // Ruta principal (requiere login)
 app.get('/', requireAuth, (req, res) => {
     const rol = String(req.session?.user?.rol || '').toLowerCase();

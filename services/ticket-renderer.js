@@ -176,6 +176,8 @@ function buildComandaSvg({ pedido, items, negocio, area, paperWidthMm = 58, font
     layout.advance((baseFont * 2) + 25);
     const numeroPedido = pedido?.numero_pedido_semanal ?? pedido?.id ?? '-';
     layout.addText(`Pedido #${numeroPedido} · ${formatDateTime()}`, { align: 'center', size: baseFont - 5 });
+    // Notas del pedido (ej. pedidos de WhatsApp: cliente, modalidad y hora).
+    if (String(pedido?.notas || '').trim()) layout.addText(pedido.notas, { align: 'center', bold: true, size: baseFont - 2 });
     layout.addDivider();
 
     (items || []).forEach((item) => {

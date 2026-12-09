@@ -4,6 +4,7 @@ const db = require('../db');
 const { openCashDrawer, resolvePrinterName } = require('../services/printer');
 const { buildComandaSvg, buildTicketSvg, printTicket } = require('../services/ticket-renderer');
 const { calculateVariantPricing } = require('../services/variant-pricing');
+const { imprimirComanda } = require('../services/comandas');
 
 // Rutas para gestión de mesas y pedidos de restaurante
 // - Renderiza la vista de mesas (GET /mesas)
@@ -653,84 +654,9 @@ router.post('/pedidos/:pedidoId/comanda/imprimir-servidor', async (req, res) => 
             return res.status(400).json({ error: 'item_ids requerido' });
         }
 
-        const [cfgRows] = await db.query('SELECT * FROM configuracion_impresion LIMIT 1');
-        const cfg         = cfgRows?.[0] || {};
-        const printerCocina = String(cfg?.impresora_comandas || '').trim() || null;
-        const printerBarra = String(cfg?.impresora_comandas_barra || cfg?.impresora_comandas || '').trim() || null;
-        // Parámetros de papel — necesarios para System.Drawing.Printing (tamaño del rollo térmico)
-        const anchoPapel  = Number(cfg?.ancho_papel || 80);
-        const fontSize    = Number(cfg?.font_size   || 1);
-
-        const [pedidos] = await db.query(
-            `SELECT p.*, m.numero AS mesa_numero,
-                    (SELECT COUNT(*)
-                     FROM pedidos p_semana
-                     WHERE YEARWEEK(p_semana.created_at, 3) = YEARWEEK(p.created_at, 3)
-                       AND p_semana.id <= p.id) AS numero_pedido_semanal
-             FROM pedidos p
-             JOIN mesas m ON m.id = p.mesa_id
-             WHERE p.id = ?
-             LIMIT 1`,
-            [pedidoId]
-        );
-        if (!pedidos.length) return res.status(404).json({ error: 'Pedido no encontrado' });
-        const pedido = pedidos[0];
-
-        const [items] = await db.query(
-            `SELECT i.*, pr.nombre AS producto_nombre, pr.tipo_preparacion
-             FROM pedido_items i
-             JOIN productos pr ON pr.id = i.producto_id
-             WHERE i.pedido_id = ?
-               AND i.id IN (?)
-               AND i.comanda_impresa_at IS NULL
-             ORDER BY i.created_at ASC, i.id ASC`,
-            [pedidoId, ids]
-        );
-        if (!items.length) {
-            return res.status(200).json({ printed: false, message: 'No hay items nuevos para imprimir' });
-        }
-
-        const grupos = [
-            { tipo: 'alimento', area: 'COCINA', impresora: printerCocina, items: items.filter(it => String(it.tipo_preparacion || 'alimento') !== 'bebida') },
-            { tipo: 'bebida', area: 'BARRA', impresora: printerBarra, items: items.filter(it => String(it.tipo_preparacion || 'alimento') === 'bebida') }
-        ].filter(grupo => grupo.items.length > 0);
-
-        const impresiones = [];
-        for (const grupo of grupos) {
-            const ticket = buildComandaSvg({
-                pedido,
-                items: grupo.items,
-                negocio: cfg?.nombre_negocio || 'COMANDA',
-                area: grupo.area,
-                paperWidthMm: anchoPapel,
-                fontSize
-            });
-            const idsGrupo = grupo.items.map(it => Number(it.id)).filter(n => Number.isInteger(n) && n > 0);
-            const job = await printTicket(ticket, {
-                printerName: grupo.impresora,
-                jobPrefix: `comanda-${grupo.tipo}`,
-                dedupeKey: `comanda:${pedidoId}:${grupo.tipo}:${idsGrupo.join(',')}`
-            });
-            await db.query(
-                `UPDATE pedido_items SET comanda_impresa_at = COALESCE(comanda_impresa_at, NOW()) WHERE id IN (?)`,
-                [idsGrupo]
-            );
-            impresiones.push({
-                area: grupo.area,
-                impresora: resolvePrinterName(grupo.impresora),
-                total_items: idsGrupo.length,
-                job_id: job?.job_id || null,
-                duplicate_suppressed: !!job?.duplicate_suppressed
-            });
-        }
-
-        const idsImpresos = impresiones.reduce((total, impresion) => total + Number(impresion.total_items || 0), 0);
-
-        return res.json({
-            printed: true,
-            impresiones,
-            total_items: idsImpresos
-        });
+        const resultado = await imprimirComanda(pedidoId, ids);
+        if (!resultado) return res.status(404).json({ error: 'Pedido no encontrado' });
+        return res.json(resultado);
     } catch (error) {
         console.error('Error al imprimir comanda en servidor:', error);
         return res.status(500).json({ error: 'No se pudo imprimir la comanda en servidor' });
